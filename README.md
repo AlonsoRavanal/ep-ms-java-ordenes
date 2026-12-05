@@ -1,93 +1,174 @@
 # EventPass — Microservicio de Órdenes
 
-Microservicio REST desarrollado con **Java 21**, **Spring Boot 4.1.1**, **Spring Web MVC**, **Spring Data JPA** y una base de datos relacional **H2 persistente en archivo**. Permite registrar, consultar, actualizar y eliminar órdenes de EventPass.
+Microservicio REST de **EventPass** encargado de registrar, consultar, actualizar y eliminar órdenes de compra.
+
+El servicio está desarrollado con **Java 21**, **Spring Boot 4.1.1**, **Spring Web MVC**, **Spring Data JPA**, **Hibernate** y **Jakarta Bean Validation**.
+
+Además de la persistencia de órdenes, el microservicio se integra con **Amazon SQS** para publicar eventos de nuevas órdenes y dispone de un flujo **CI/CD con GitHub Actions** para su despliegue en AWS.
 
 Este repositorio forma parte del proyecto académico **EventPass**, desarrollado para la asignatura **Java: Diseño y Construcción de Soluciones Nativas en Nube (JVY0101)**.
 
-> **Alcance de la implementación adjunta:** el servicio administra órdenes mediante operaciones CRUD y almacena los identificadores del comprador y del evento. **No consulta otros microservicios para comprobar que esos identificadores existan, no descuenta aforo ni emite tickets automáticamente.** El estado de una orden puede modificarse mediante `PUT`, pero cambiarlo a `EMITIDA` no genera entradas en el microservicio de tickets por sí solo.
+---
 
 ## 1. Funcionalidades
 
-- Crear órdenes de compra asociadas mediante identificadores a un comprador y un evento.
-- Consultar todas las órdenes o una orden mediante su ID.
-- Actualizar los datos y el estado de una orden existente.
+El microservicio permite:
+
+- Crear órdenes.
+- Consultar todas las órdenes.
+- Consultar una orden por ID.
+- Actualizar una orden existente.
 - Eliminar órdenes.
-- Validar que `compradorId`, `eventoId` y `cantidad` sean obligatorios y mayores que cero.
-- Registrar automáticamente la fecha de creación mediante `@PrePersist`.
-- Asignar el estado inicial `ACEPTADA_PENDIENTE_EMISION` cuando no se proporciona uno al crear una orden.
-- Persistir los datos en una base H2 local mediante JPA/Hibernate.
-- Exponer endpoints REST que pueden probarse con Postman.
+- Validar que `compradorId`, `eventoId` y `cantidad` sean obligatorios y positivos.
+- Registrar automáticamente la fecha de creación.
+- Asignar automáticamente el estado inicial `ACEPTADA_PENDIENTE_EMISION`.
+- Persistir las órdenes en MySQL.
+- Publicar un evento en Amazon SQS al registrar una nueva orden.
+- Ejecutarse localmente mediante Docker Compose.
+- Ejecutarse en una instancia Amazon EC2.
+- Desplegar nuevas versiones automáticamente mediante GitHub Actions.
+- Exponer el servicio en AWS mediante API Gateway, VPC Link y Application Load Balancer.
 
-## 2. Tecnologías y dependencias
+> El microservicio almacena los identificadores del comprador y del evento como valores numéricos. No implementa relaciones JPA directas con entidades pertenecientes a otros microservicios.
 
-| Componente | Función |
+---
+
+## 2. Tecnologías utilizadas
+
+| Tecnología | Uso |
 |---|---|
-| Java 21 | Lenguaje y versión de Java configurada en el proyecto |
+| Java 21 | Lenguaje principal |
 | Spring Boot 4.1.1 | Framework principal |
-| Spring Web MVC | Implementación de la API REST |
-| Spring Data JPA / Hibernate | Persistencia de datos y mapeo de la entidad |
-| H2 Database | Base de datos relacional local en modo archivo |
-| Jakarta Bean Validation | Validaciones con `@NotNull`, `@Positive` y `@Valid` |
-| Maven / Maven Wrapper | Dependencias, compilación, pruebas y empaquetado |
-| JUnit / Spring Boot Test | Prueba de carga del contexto de Spring Boot |
+| Spring Web MVC | API REST |
+| Spring Data JPA | Acceso a datos |
+| Hibernate | ORM |
+| Jakarta Bean Validation | Validaciones |
+| MySQL | Persistencia |
+| Maven / Maven Wrapper | Compilación y pruebas |
+| Docker | Contenerización |
+| Docker Compose | Ejecución local |
+| Amazon EC2 | Ejecución cloud |
+| Amazon SQS | Mensajería asíncrona |
+| Amazon S3 | Almacenamiento del artefacto del pipeline |
+| AWS Systems Manager | Actualización remota del servicio |
+| Amazon API Gateway | Punto de entrada HTTP externo |
+| Application Load Balancer | Distribución del tráfico hacia EC2 |
+| Amazon CloudWatch | Monitoreo y logs |
+| GitHub Actions | CI/CD |
 
-La configuración real de las dependencias se encuentra en `pom.xml`.
+---
 
 ## 3. Arquitectura del proyecto
 
-El código está organizado en capas, siguiendo el patrón **controller → service → repository → database**:
+El microservicio sigue una arquitectura por capas:
+
+```text
+Controller
+    ↓
+Service
+    ↓
+Repository
+    ↓
+Database
+```
+
+Estructura principal:
 
 ```text
 ep-ms-java-ordenes/
-├── pom.xml
+├── .github/
+│   └── workflows/
+│       └── ci-cd.yaml
+│
+├── .mvn/
 ├── mvnw
 ├── mvnw.cmd
-├── .mvn/
-│   └── wrapper/
-│       └── maven-wrapper.properties
-└── src/
-    ├── main/
-    │   ├── java/com/alonsoravanalrubenvelazquez/ep_ms_java_ordenes/
-    │   │   ├── EpMsJavaOrdenesApplication.java
-    │   │   ├── controller/
-    │   │   │   └── OrdenRestController.java
-    │   │   ├── service/
-    │   │   │   ├── OrdenService.java
-    │   │   │   └── OrdenServiceImpl.java
-    │   │   ├── repository/
-    │   │   │   └── OrdenRepository.java
-    │   │   └── model/
-    │   │       └── Orden.java
-    │   └── resources/
-    │       └── application.properties
-    └── test/
-        └── java/com/alonsoravanalrubenvelazquez/ep_ms_java_ordenes/
-            └── EpMsJavaOrdenesApplicationTests.java
+├── pom.xml
+├── Dockerfile
+│
+├── src/
+│   ├── main/
+│   │   ├── java/
+│   │   │   └── com/alonsoravanalrubenvelazquez/
+│   │   │       └── ep_ms_java_ordenes/
+│   │   │
+│   │   │           ├── controller/
+│   │   │           │   └── OrdenRestController.java
+│   │   │           │
+│   │   │           ├── service/
+│   │   │           │   ├── OrdenService.java
+│   │   │           │   └── OrdenServiceImpl.java
+│   │   │           │
+│   │   │           ├── repository/
+│   │   │           │   └── OrdenRepository.java
+│   │   │           │
+│   │   │           ├── model/
+│   │   │           │   └── Orden.java
+│   │   │           │
+│   │   │           └── EpMsJavaOrdenesApplication.java
+│   │   │
+│   │   └── resources/
+│   │       └── application.properties
+│   │
+│   └── test/
+│
+└── README.md
 ```
 
-**Responsabilidades:**
+Pueden existir clases adicionales asociadas a la integración con AWS dependiendo de la versión actual del código.
 
-- **Controller (`OrdenRestController`):** define los endpoints y las respuestas HTTP.
-- **Service (`OrdenService` y `OrdenServiceImpl`):** implementa la lógica CRUD, las validaciones adicionales y las transacciones.
-- **Repository (`OrdenRepository`):** extiende `JpaRepository<Orden, Long>` para acceder a la base de datos.
-- **Model (`Orden`):** define la entidad JPA y sus restricciones.
+---
 
-La entidad `Orden` almacena los IDs de comprador y evento como campos numéricos. **En este microservicio no hay relaciones JPA `@ManyToOne` con las entidades de otros microservicios.**
+## 4. Responsabilidad de las capas
 
-## 4. Modelo de datos: Orden
+- **Controller:** recibe las solicitudes HTTP y construye las respuestas REST.
+- **Service:** implementa las operaciones y reglas de negocio.
+- **Repository:** accede a la base de datos mediante `JpaRepository`.
+- **Model:** representa la entidad `Orden`.
+- **Integración AWS:** permite publicar eventos relacionados con órdenes en Amazon SQS.
 
-La entidad está mapeada mediante `@Entity` y `@Table(name = "ordenes")`.
+---
 
-| Campo | Tipo Java | Descripción |
+## 5. Modelo de datos
+
+La entidad principal es:
+
+```text
+Orden
+```
+
+y se almacena en la tabla:
+
+```text
+ordenes
+```
+
+### Campos
+
+| Campo | Tipo | Descripción |
 |---|---|---|
-| `id` | `Long` | Identificador de la orden, autogenerado |
-| `compradorId` | `Long` | Identificador del comprador; obligatorio y positivo |
-| `eventoId` | `Long` | Identificador del evento; obligatorio y positivo |
-| `cantidad` | `Integer` | Cantidad de entradas solicitadas; obligatoria y positiva |
-| `fechaCreacion` | `LocalDateTime` | Fecha y hora asignadas al crear la orden |
-| `estado` | `EstadoOrden` | Estado de la orden, almacenado como texto mediante `@Enumerated(EnumType.STRING)` |
+| `id` | `Long` | Identificador autogenerado |
+| `compradorId` | `Long` | Identificador del comprador |
+| `eventoId` | `Long` | Identificador del evento |
+| `cantidad` | `Integer` | Número de entradas solicitadas |
+| `fechaCreacion` | `LocalDateTime` | Fecha de creación |
+| `estado` | `EstadoOrden` | Estado de la orden |
 
-### Estados posibles
+Los campos:
+
+```text
+compradorId
+eventoId
+cantidad
+```
+
+son obligatorios y deben tener valores positivos.
+
+---
+
+## 6. Estados de una orden
+
+Los estados definidos son:
 
 ```text
 ACEPTADA_PENDIENTE_EMISION
@@ -96,277 +177,945 @@ RECHAZADA_SIN_CUPO
 ERROR_EMISION
 ```
 
-Cuando se crea una orden y no se indica el estado, se utiliza `ACEPTADA_PENDIENTE_EMISION`. El método de actualización conserva la fecha de creación almacenada y actualiza los campos `compradorId`, `eventoId`, `cantidad` y `estado`.
+Si una orden se crea sin indicar su estado, se asigna automáticamente:
 
-> **Nota:** el código adjunto no implementa un flujo automático entre esos estados ni verifica la disponibilidad de cupos. El estado puede cambiarse mediante la API.
+```text
+ACEPTADA_PENDIENTE_EMISION
+```
 
-## 5. Requisitos previos
+Flujo conceptual:
 
-- **JDK 21** instalado. Comprueba la versión con `java -version`.
-- **Git**, para clonar el repositorio.
-- Acceso a Internet durante la primera descarga de dependencias de Maven.
-- **Postman**, o cualquier cliente HTTP, para probar la API.
+```text
+                 ┌──────────────> EMITIDA
+                 │
+ACEPTADA_PENDIENTE_EMISION
+                 │
+                 ├──────────────> RECHAZADA_SIN_CUPO
+                 │
+                 └──────────────> ERROR_EMISION
+```
 
-El proyecto incluye **Maven Wrapper** (`mvnw.cmd` en Windows y `mvnw` en Linux/macOS); no es necesario instalar Maven globalmente.
+Los estados disponibles representan el ciclo de procesamiento de una orden.
 
-## 6. Clonar y ejecutar localmente
+> Modificar el estado de una orden no implica por sí solo que se creen tickets en el microservicio de Tickets.
 
-### 6.1. Clonar el repositorio
+---
 
-En una terminal de **Windows (CMD)**:
+## 7. Requisitos
 
-```cmd
+Para trabajar con el proyecto se recomienda disponer de:
+
+- JDK 21.
+- Git.
+- Docker Desktop.
+- Docker Compose.
+- Maven o Maven Wrapper.
+- Postman.
+- Acceso a AWS para las funcionalidades cloud.
+
+Comprobar Java:
+
+```bash
+java -version
+```
+
+Comprobar Docker:
+
+```bash
+docker version
+```
+
+---
+
+## 8. Clonar el repositorio
+
+```bash
 git clone https://github.com/AlonsoRavanal/ep-ms-java-ordenes.git
+```
+
+Ingresar al proyecto:
+
+```bash
 cd ep-ms-java-ordenes
 ```
 
-### 6.2. Preparar la carpeta de la base de datos
+---
 
-Desde la raíz del proyecto:
+## 9. Compilación
 
-```cmd
-if not exist data mkdir data
-```
-
-H2 utilizará la carpeta `data/` para guardar su base de datos local.
-
-### 6.3. Ejecutar Spring Boot
-
-En **Windows (CMD)**:
-
-```cmd
-mvnw.cmd spring-boot:run
-```
-
-En **Linux/macOS**:
-
-```bash
-mkdir -p data
-./mvnw spring-boot:run
-```
-
-Una vez iniciado el servicio, la URL base será:
-
-**`http://localhost:8083`**
-
-Para detenerlo, utiliza `Ctrl + C` en la terminal.
-
-## 7. Configuración y conexión con H2
-
-La configuración declarada en `src/main/resources/application.properties` es:
-
-```properties
-spring.application.name=ep-ms-java-ordenes
-
-server.port=8083
-
-spring.datasource.url=jdbc:h2:file:./data/bdordenes
-spring.datasource.driver-class-name=org.h2.Driver
-spring.datasource.username=sa
-spring.datasource.password=
-
-spring.jpa.hibernate.ddl-auto=update
-spring.jpa.show-sql=true
-
-spring.h2.console.enabled=true
-spring.h2.console.path=/h2-console
-```
-
-- **Puerto HTTP:** `8083`.
-- **Base de datos:** H2 en modo archivo, con URL JDBC `jdbc:h2:file:./data/bdordenes`.
-- **Archivo local esperado:** `data/bdordenes.mv.db`.
-- **JPA/Hibernate:** `ddl-auto=update` permite actualizar el esquema a partir de la entidad.
-- **Registro SQL:** `show-sql=true` muestra consultas SQL durante las operaciones.
-
-La ruta H2 es relativa al directorio desde el que se inicia la aplicación; por ello se recomienda ejecutar los comandos desde la raíz del proyecto.
-
-### Consultar la base de datos desde H2 Console
-
-Con la aplicación ejecutándose, abre:
-
-**`http://localhost:8083/h2-console`**
-
-Configura la conexión de la siguiente manera:
-
-| Campo | Valor |
-|---|---|
-| JDBC URL | `jdbc:h2:file:./data/bdordenes` |
-| User Name | `sa` |
-| Password | *(vacía)* |
-
-Para comprobar que las órdenes se guardaron, puedes consultar:
-
-```sql
-SELECT * FROM ORDENES;
-```
-
-> **Solo para desarrollo local:** la consola H2 está habilitada y el usuario `sa` no tiene contraseña. No se debe utilizar esta configuración de demostración tal cual en producción.
-
-## 8. Endpoints REST
-
-**URL base:** `http://localhost:8083/api/ordenes`
-
-| Método | Endpoint | Descripción | Respuesta esperada |
-|---|---|---|---|
-| `GET` | `/api/ordenes` | Listar todas las órdenes | `200 OK` |
-| `GET` | `/api/ordenes/{id}` | Consultar una orden por ID | `200 OK` o `404 Not Found` |
-| `POST` | `/api/ordenes` | Crear una orden | `201 Created` o `400 Bad Request` |
-| `PUT` | `/api/ordenes/{id}` | Actualizar una orden | `200 OK`, `400 Bad Request` o `404 Not Found` |
-| `DELETE` | `/api/ordenes/{id}` | Eliminar una orden | `204 No Content` o `404 Not Found` |
-
-Para las solicitudes `POST` y `PUT`, utiliza **Body → raw → JSON** en Postman y el encabezado `Content-Type: application/json`.
-
-## 9. Pruebas paso a paso con Postman
-
-Los siguientes ejemplos utilizan identificadores de prueba. En la implementación actual, **no se comprueba con una llamada a otros microservicios si `compradorId` o `eventoId` existen realmente**.
-
-### Prueba 1. Listar las órdenes
-
-**GET** `http://localhost:8083/api/ordenes`
-
-**Resultado esperado:** `200 OK`, con una lista JSON de órdenes; puede estar vacía si todavía no se han registrado datos.
-
-### Prueba 2. Crear una orden válida
-
-**POST** `http://localhost:8083/api/ordenes`
-
-```json
-{
-  "compradorId": 1,
-  "eventoId": 501,
-  "cantidad": 3
-}
-```
-
-**Resultado esperado:** `201 Created`. El servidor asignará `id`, `fechaCreacion` y, al no indicar un estado, `ACEPTADA_PENDIENTE_EMISION`.
-
-Ejemplo **ilustrativo** de respuesta (los valores reales de ID y fecha serán distintos):
-
-```json
-{
-  "id": 1,
-  "compradorId": 1,
-  "eventoId": 501,
-  "cantidad": 3,
-  "fechaCreacion": "2026-10-30T20:00:00",
-  "estado": "ACEPTADA_PENDIENTE_EMISION"
-}
-```
-
-Anota el **ID real** que devuelva Postman para las siguientes solicitudes.
-
-### Prueba 3. Buscar una orden por ID
-
-**GET** `http://localhost:8083/api/ordenes/1`
-
-Sustituye `1` por el ID de la orden creada. **Resultado esperado:** `200 OK`. Si el ID no existe, `404 Not Found`.
-
-### Prueba 4. Actualizar una orden
-
-**PUT** `http://localhost:8083/api/ordenes/1`
-
-```json
-{
-  "compradorId": 1,
-  "eventoId": 501,
-  "cantidad": 2,
-  "estado": "EMITIDA"
-}
-```
-
-**Resultado esperado:** `200 OK`, con los datos actualizados. El código conserva la fecha original de creación.
-
-**Atención:** establecer `"estado": "EMITIDA"` **solo actualiza el estado en este microservicio**; no emite tickets ni se comunica automáticamente con `ep-ms-java-tickets`.
-
-En las actualizaciones se recomienda enviar el estado deseado explícitamente, porque el método `update()` asigna a la entidad el valor de `estado` recibido, incluso si es `null`.
-
-### Prueba 5. Rechazar una cantidad negativa
-
-**POST** `http://localhost:8083/api/ordenes`
-
-```json
-{
-  "compradorId": 1,
-  "eventoId": 501,
-  "cantidad": -5
-}
-```
-
-**Resultado esperado:** `400 Bad Request`. La regla `@Positive` y la validación adicional del servicio impiden cantidades negativas o cero.
-
-### Prueba 6. Rechazar valores nulos
-
-**POST** `http://localhost:8083/api/ordenes`
-
-```json
-{
-  "compradorId": null,
-  "eventoId": 501,
-  "cantidad": 3
-}
-```
-
-**Resultado esperado:** `400 Bad Request`, debido a `@NotNull`. Puedes repetir la prueba colocando `null` en `eventoId` o `cantidad`.
-
-### Prueba 7. Rechazar identificadores no positivos
-
-**POST** `http://localhost:8083/api/ordenes`
-
-```json
-{
-  "compradorId": 0,
-  "eventoId": -10,
-  "cantidad": 3
-}
-```
-
-**Resultado esperado:** `400 Bad Request`, por las restricciones de valores positivos.
-
-### Prueba 8. Eliminar una orden
-
-**DELETE** `http://localhost:8083/api/ordenes/1`
-
-Sustituye `1` por un ID existente. **Resultado esperado:** `204 No Content`.
-
-Después realiza un **GET** a la misma URL: el resultado esperado es `404 Not Found`.
-
-### Comprobar la persistencia
-
-1. Crea una orden válida con Postman.
-2. Abre `http://localhost:8083/h2-console` y ejecuta `SELECT * FROM ORDENES;`.
-3. Comprueba que el registro esté en la tabla.
-4. Detén el servicio y vuelve a iniciarlo desde la misma carpeta.
-5. Consulta nuevamente las órdenes: al utilizar H2 en modo archivo, los datos deberían permanecer disponibles.
-
-## 10. Compilación, pruebas y empaquetado con Maven
-
-Desde la raíz del proyecto, en Windows CMD:
-
-```cmd
-mvnw.cmd clean
-mvnw.cmd test
-mvnw.cmd package
-```
-
-También puedes ejecutar el ciclo completo de compilación, pruebas y empaquetado mediante:
+En Windows:
 
 ```cmd
 mvnw.cmd clean package
 ```
 
-Si las tareas se completan correctamente, Maven genera el JAR en `target/`. Con la versión y el identificador declarados en el `pom.xml`, el nombre esperado es:
+En Linux/macOS:
 
-```text
-target/ep-ms-java-ordenes-0.0.1-SNAPSHOT.jar
+```bash
+./mvnw clean package
 ```
 
-Puedes ejecutarlo en Windows mediante:
+Para ejecutar compilación y pruebas:
 
 ```cmd
-java -jar target\ep-ms-java-ordenes-0.0.1-SNAPSHOT.jar
+mvnw.cmd clean verify
+```
+
+El artefacto generado se almacena dentro de:
+
+```text
+target/
 ```
 
 ---
 
-**Proyecto académico EventPass — Microservicio de Órdenes**  
-**Asignatura:** Java: Diseño y Construcción de Soluciones Nativas en Nube (JVY0101).
+## 10. Ejecución local
+
+En ejecución local independiente, el servicio utiliza:
+
+```text
+Puerto: 8083
+```
+
+URL base:
+
+```text
+http://localhost:8083
+```
+
+En Windows:
+
+```cmd
+mvnw.cmd spring-boot:run
+```
+
+En Linux/macOS:
+
+```bash
+./mvnw spring-boot:run
+```
+
+---
+
+## 11. Ejecución mediante Docker Compose
+
+El repositorio de infraestructura de EventPass contiene un `docker-compose.yml` general.
+
+Los componentes asociados a Órdenes son:
+
+```text
+ordenes
+mysql-ordenes
+```
+
+El microservicio se expone localmente mediante:
+
+```text
+8083:8083
+```
+
+Desde el repositorio de infraestructura:
+
+```bash
+docker compose up -d
+```
+
+Comprobar:
+
+```bash
+docker compose ps
+```
+
+Una ejecución correcta debe mostrar:
+
+```text
+eventpass-ordenes-1         Up
+eventpass-mysql-ordenes-1   Up (healthy)
+```
+
+Para detener los servicios:
+
+```bash
+docker compose down
+```
+
+---
+
+## 12. Persistencia con MySQL
+
+En el entorno Docker, Órdenes utiliza una base MySQL independiente.
+
+Servicio:
+
+```text
+mysql-ordenes
+```
+
+La arquitectura local separa las bases por microservicio:
+
+```text
+Usuarios → mysql-usuarios
+Eventos  → mysql-eventos
+Órdenes  → mysql-ordenes
+Tickets  → mysql-tickets
+```
+
+Esto evita compartir directamente la persistencia entre los distintos servicios.
+
+---
+
+## 13. Variables de entorno
+
+La integración cloud utiliza variables de entorno.
+
+### Región AWS
+
+```env
+AWS_REGION=us-east-1
+```
+
+### URL de Amazon SQS
+
+```env
+ORDENES_SQS_QUEUE_URL=<URL_DE_LA_COLA>
+```
+
+No se deben almacenar directamente en el repositorio:
+
+- Access Keys.
+- Secret Access Keys.
+- Session Tokens.
+- Contraseñas.
+- Otros secretos.
+
+---
+
+## 14. Endpoints REST
+
+URL base local:
+
+```text
+http://localhost:8083/api/ordenes
+```
+
+| Método | Endpoint | Descripción |
+|---|---|---|
+| `GET` | `/api/ordenes` | Listar órdenes |
+| `GET` | `/api/ordenes/{id}` | Obtener orden por ID |
+| `POST` | `/api/ordenes` | Registrar orden |
+| `PUT` | `/api/ordenes/{id}` | Actualizar orden |
+| `DELETE` | `/api/ordenes/{id}` | Eliminar orden |
+
+---
+
+## 15. Listar órdenes
+
+```http
+GET http://localhost:8083/api/ordenes
+```
+
+Resultado esperado:
+
+```text
+200 OK
+```
+
+La respuesta contiene una lista JSON.
+
+Si todavía no existen registros, puede ser un arreglo vacío.
+
+---
+
+## 16. Crear una orden
+
+```http
+POST http://localhost:8083/api/ordenes
+```
+
+Body:
+
+```json
+{
+  "compradorId": 1,
+  "eventoId": 1,
+  "cantidad": 2
+}
+```
+
+Resultado esperado:
+
+```text
+201 Created
+```
+
+El servidor asigna:
+
+- `id`
+- `fechaCreacion`
+- estado inicial
+
+El estado inicial esperado es:
+
+```text
+ACEPTADA_PENDIENTE_EMISION
+```
+
+---
+
+## 17. Publicación del evento en Amazon SQS
+
+Después de registrar una orden correctamente, el microservicio publica un mensaje en Amazon SQS.
+
+El flujo es:
+
+```text
+POST /api/ordenes
+       ↓
+OrdenRestController
+       ↓
+Persistencia MySQL
+       ↓
+Amazon SQS
+```
+
+El evento publicado corresponde al registro de una nueva orden.
+
+Conceptualmente:
+
+```json
+{
+  "evento": "ORDEN_REGISTRADA",
+  "ordenId": 1
+}
+```
+
+El contenido exacto puede incluir información adicional de la orden según la implementación vigente.
+
+---
+
+## 18. Integración asíncrona
+
+La cola utilizada por EventPass es:
+
+```text
+eventpass-ordenes
+```
+
+El flujo cloud implementado es:
+
+```text
+Microservicio Órdenes
+        ↓
+Amazon SQS
+        ↓
+AWS Lambda
+        ↓
+CloudWatch
+```
+
+El microservicio actúa como:
+
+```text
+Productor
+```
+
+mientras que la función Lambda procesa los mensajes recibidos desde SQS.
+
+Esta integración permite desacoplar el registro de la orden de su procesamiento posterior.
+
+---
+
+## 19. Consultar una orden por ID
+
+```http
+GET http://localhost:8083/api/ordenes/1
+```
+
+Resultado esperado para una orden existente:
+
+```text
+200 OK
+```
+
+Para un ID inexistente:
+
+```text
+404 Not Found
+```
+
+---
+
+## 20. Actualizar una orden
+
+```http
+PUT http://localhost:8083/api/ordenes/1
+```
+
+Ejemplo:
+
+```json
+{
+  "compradorId": 1,
+  "eventoId": 1,
+  "cantidad": 2,
+  "estado": "EMITIDA"
+}
+```
+
+Resultado esperado:
+
+```text
+200 OK
+```
+
+La fecha original de creación se conserva.
+
+> Cambiar manualmente el estado a `EMITIDA` no crea tickets automáticamente en el microservicio de Tickets.
+
+---
+
+## 21. Eliminar una orden
+
+```http
+DELETE http://localhost:8083/api/ordenes/1
+```
+
+Resultado esperado:
+
+```text
+204 No Content
+```
+
+Una consulta posterior al mismo ID debería devolver:
+
+```text
+404 Not Found
+```
+
+---
+
+## 22. Validaciones
+
+### Cantidad negativa
+
+```json
+{
+  "compradorId": 1,
+  "eventoId": 1,
+  "cantidad": -5
+}
+```
+
+Resultado esperado:
+
+```text
+400 Bad Request
+```
+
+---
+
+### Cantidad igual a cero
+
+```json
+{
+  "compradorId": 1,
+  "eventoId": 1,
+  "cantidad": 0
+}
+```
+
+Resultado esperado:
+
+```text
+400 Bad Request
+```
+
+---
+
+### Comprador nulo
+
+```json
+{
+  "compradorId": null,
+  "eventoId": 1,
+  "cantidad": 2
+}
+```
+
+Resultado esperado:
+
+```text
+400 Bad Request
+```
+
+---
+
+### IDs no positivos
+
+```json
+{
+  "compradorId": 0,
+  "eventoId": -1,
+  "cantidad": 2
+}
+```
+
+Resultado esperado:
+
+```text
+400 Bad Request
+```
+
+---
+
+## 23. Códigos HTTP principales
+
+| Código | Significado |
+|---|---|
+| `200 OK` | Consulta o actualización correcta |
+| `201 Created` | Orden creada |
+| `204 No Content` | Orden eliminada |
+| `400 Bad Request` | Datos inválidos |
+| `404 Not Found` | Orden inexistente |
+
+---
+
+## 24. Docker
+
+El repositorio incluye un `Dockerfile` para generar la imagen.
+
+Construcción:
+
+```bash
+docker build -t eventpass-ordenes:1.0 .
+```
+
+Comprobar imágenes:
+
+```bash
+docker images
+```
+
+En Docker Compose, el servicio debe exponer:
+
+```text
+0.0.0.0:8083->8083/tcp
+```
+
+---
+
+## 25. Despliegue en AWS
+
+El microservicio de Órdenes se utiliza como servicio desplegado en el entorno cloud de EventPass.
+
+La arquitectura utilizada es:
+
+```text
+Cliente / Postman
+        ↓
+Amazon API Gateway
+        ↓
+VPC Link
+        ↓
+Application Load Balancer
+        ↓
+Amazon EC2
+        ↓
+Microservicio de Órdenes
+        ↓
+MySQL
+```
+
+Para la integración asíncrona:
+
+```text
+Microservicio de Órdenes
+        ↓
+Amazon SQS
+        ↓
+AWS Lambda
+        ↓
+CloudWatch
+```
+
+---
+
+## 26. Ejecución en EC2
+
+En el entorno AWS, el microservicio se ejecuta como un servicio administrado mediante `systemd`.
+
+Comprobar estado:
+
+```bash
+sudo systemctl status eventpass-ordenes --no-pager
+```
+
+El resultado esperado es:
+
+```text
+active (running)
+```
+
+El servicio cloud utiliza el puerto interno:
+
+```text
+8080
+```
+
+Puede probarse directamente dentro de la EC2 mediante:
+
+```bash
+curl -i http://127.0.0.1:8080/api/ordenes
+```
+
+El resultado esperado es:
+
+```text
+HTTP/1.1 200
+```
+
+---
+
+## 27. API Gateway
+
+El acceso externo al servicio cloud se realiza mediante **Amazon API Gateway**.
+
+Rutas principales:
+
+```text
+ANY /api/ordenes
+ANY /api/ordenes/{id}
+```
+
+El flujo de red es:
+
+```text
+Internet
+    ↓
+API Gateway
+    ↓
+VPC Link
+    ↓
+Application Load Balancer
+    ↓
+Target Group
+    ↓
+EC2 :8080
+```
+
+El puerto del backend puede mantenerse restringido al tráfico proveniente del Load Balancer en lugar de exponer directamente la aplicación a Internet.
+
+---
+
+## 28. Prueba cloud
+
+La URL exacta de API Gateway depende del entorno AWS desplegado.
+
+Ejemplo:
+
+```http
+GET https://<API_GATEWAY_URL>/api/ordenes
+```
+
+Resultado esperado:
+
+```text
+200 OK
+```
+
+Crear una orden:
+
+```http
+POST https://<API_GATEWAY_URL>/api/ordenes
+```
+
+Body:
+
+```json
+{
+  "compradorId": 1,
+  "eventoId": 1,
+  "cantidad": 2
+}
+```
+
+Resultado esperado:
+
+```text
+201 Created
+```
+
+---
+
+## 29. Flujo end-to-end
+
+Una creación de orden en AWS recorre el siguiente flujo:
+
+```text
+Postman
+   ↓
+API Gateway
+   ↓
+VPC Link
+   ↓
+Application Load Balancer
+   ↓
+EC2
+   ↓
+Microservicio Órdenes
+   ↓
+MySQL
+   ↓
+Amazon SQS
+   ↓
+AWS Lambda
+   ↓
+CloudWatch
+```
+
+Este flujo permite comprobar tanto la persistencia síncrona de la orden como el procesamiento asíncrono del evento generado.
+
+---
+
+## 30. CI/CD con GitHub Actions
+
+El repositorio contiene:
+
+```text
+.github/workflows/ci-cd.yaml
+```
+
+El pipeline automatiza:
+
+```text
+Push
+  ↓
+Checkout
+  ↓
+Java 21
+  ↓
+Build
+  ↓
+Tests
+  ↓
+Generación del JAR
+  ↓
+Artefacto
+  ↓
+Amazon S3
+  ↓
+AWS Systems Manager
+  ↓
+Amazon EC2
+  ↓
+Reinicio del servicio
+  ↓
+Verificación HTTP
+```
+
+---
+
+## 31. Build y test
+
+GitHub Actions ejecuta Maven para compilar y probar el servicio.
+
+Conceptualmente:
+
+```bash
+mvn -B clean verify
+```
+
+Si las pruebas son exitosas, se genera el JAR utilizado por el job de despliegue.
+
+---
+
+## 32. Publicación del artefacto
+
+La nueva versión se almacena en Amazon S3.
+
+Cada despliegue utiliza el identificador del commit para mantener trazabilidad entre:
+
+```text
+Código fuente
+    ↓
+Commit Git
+    ↓
+JAR
+    ↓
+Versión desplegada
+```
+
+---
+
+## 33. Despliegue mediante AWS Systems Manager
+
+Después de publicar el JAR, GitHub Actions envía instrucciones a la instancia EC2 mediante **AWS Systems Manager**.
+
+El proceso:
+
+1. Descarga la nueva versión del JAR.
+2. Reemplaza el ejecutable anterior.
+3. Conserva una copia de respaldo cuando corresponde.
+4. Reinicia:
+
+```text
+eventpass-ordenes
+```
+
+5. Comprueba que el servicio responda correctamente.
+
+Esto permite desplegar el microservicio sin realizar manualmente una conexión SSH durante cada actualización.
+
+---
+
+## 34. Variables de GitHub Actions
+
+El pipeline utiliza variables de repositorio similares a:
+
+```text
+AWS_REGION
+S3_BUCKET
+EC2_INSTANCE_ID
+HEALTH_URL
+```
+
+Las credenciales temporales de AWS se almacenan como GitHub Secrets y no deben incluirse en el código.
+
+Ejemplos de secretos:
+
+```text
+AWS_ACCESS_KEY_ID
+AWS_SECRET_ACCESS_KEY
+AWS_SESSION_TOKEN
+```
+
+> Las credenciales temporales de entornos académicos pueden expirar y deben renovarse cuando corresponda.
+
+---
+
+## 35. Monitoreo
+
+Amazon CloudWatch permite revisar:
+
+- Invocaciones de la función Lambda.
+- Errores.
+- Duración de las ejecuciones.
+- Logs.
+- Mensajes procesados por la función serverless.
+
+Después de crear una orden, el procesamiento del evento puede verificarse mediante los logs de Lambda.
+
+Ejemplos de mensajes de aplicación:
+
+```text
+Lambda Orden iniciada
+Mensaje recibido: ...
+Orden procesada correctamente
+```
+
+---
+
+## 36. Seguridad
+
+La arquitectura cloud evita depender de la exposición directa del microservicio.
+
+El tráfico externo sigue:
+
+```text
+Cliente
+  ↓
+API Gateway
+  ↓
+VPC Link
+  ↓
+Load Balancer
+  ↓
+EC2
+```
+
+Los Security Groups pueden restringir el puerto del microservicio para aceptar tráfico únicamente desde el Load Balancer.
+
+No deben almacenarse en Git:
+
+- Credenciales AWS.
+- Contraseñas.
+- Tokens.
+- Secretos.
+- Session Tokens.
+
+---
+
+## 37. Control de versiones
+
+El proyecto utiliza:
+
+```text
+main
+└── develop
+    └── feature/*
+```
+
+### Ramas
+
+- `main`: versión estable y desplegable.
+- `develop`: integración.
+- `feature/*`: desarrollo de funcionalidades.
+
+Ejemplos:
+
+```text
+feature/sqs
+feature/docker
+feature/security
+```
+
+El flujo recomendado es:
+
+```text
+feature/*
+    ↓
+develop
+    ↓
+main
+```
+
+El `push` a `main` puede activar el proceso de despliegue configurado en GitHub Actions.
+
+---
+
+## 38. Integración con EventPass
+
+El microservicio forma parte de:
+
+```text
+EventPass
+│
+├── Autenticación y Usuarios :8081
+├── Eventos                  :8082
+├── Órdenes                  :8083
+└── Tickets                  :8084
+```
+
+En el entorno local, Docker Compose levanta los cuatro servicios junto con sus bases MySQL.
+
+En el entorno cloud utilizado para la evaluación, el microservicio de Órdenes es el componente desplegado e integrado con API Gateway, SQS, Lambda y el pipeline CI/CD.
+
+---
+
+## 39. Repositorios relacionados
+
+EventPass se distribuye entre:
+
+- Microservicio de Autenticación y Usuarios.
+- Microservicio de Eventos.
+- Microservicio de Órdenes.
+- Microservicio de Tickets.
+- Repositorio de infraestructura, Docker Compose y función serverless.
+
+---
+
+## Proyecto académico
+
+**Proyecto:** EventPass  
+**Microservicio:** Órdenes  
+**Asignatura:** Java: Diseño y Construcción de Soluciones Nativas en Nube — JVY0101
