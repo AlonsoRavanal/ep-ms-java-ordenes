@@ -49,8 +49,129 @@ jobs:
           path: app.jar
           if-no-files-found: error
 
-  deploy:
+  configure-messaging:
     needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      SQS_QUEUE_NAME: ${{ vars.SQS_QUEUE_NAME }}
+      LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+
+    steps:
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Verificar identidad AWS
+        run: aws sts get-caller-identity
+
+      - name: Crear o configurar cola SQS
+        run: |
+          set -e
+
+          if [ -z "$SQS_QUEUE_NAME" ] || [ -z "$LAMBDA_FUNCTION_NAME" ]; then
+            echo "Faltan las variables SQS_QUEUE_NAME o LAMBDA_FUNCTION_NAME."
+            exit 1
+          fi
+
+          LAMBDA_TIMEOUT=$(aws lambda get-function-configuration \
+            --function-name "$LAMBDA_FUNCTION_NAME" \
+            --query 'Timeout' \
+            --output text)
+
+          VISIBILITY_TIMEOUT=$((LAMBDA_TIMEOUT * 6))
+
+          QUEUE_URL=$(aws sqs get-queue-url \
+            --queue-name "$SQS_QUEUE_NAME" \
+            --query 'QueueUrl' \
+            --output text 2>/dev/null || true)
+
+          if [ -z "$QUEUE_URL" ] || [ "$QUEUE_URL" = "None" ]; then
+            QUEUE_URL=$(aws sqs create-queue \
+              --queue-name "$SQS_QUEUE_NAME" \
+              --attributes "VisibilityTimeout=$VISIBILITY_TIMEOUT,MessageRetentionPeriod=345600" \
+              --query 'QueueUrl' \
+              --output text)
+
+            echo "Cola SQS creada."
+          else
+            echo "La cola SQS ya existe."
+          fi
+
+          aws sqs set-queue-attributes \
+            --queue-url "$QUEUE_URL" \
+            --attributes "VisibilityTimeout=$VISIBILITY_TIMEOUT,MessageRetentionPeriod=345600"
+
+          QUEUE_ARN=$(aws sqs get-queue-attributes \
+            --queue-url "$QUEUE_URL" \
+            --attribute-names QueueArn \
+            --query 'Attributes.QueueArn' \
+            --output text)
+
+          echo "QUEUE_ARN=$QUEUE_ARN" >> "$GITHUB_ENV"
+          echo "QUEUE_URL=$QUEUE_URL" >> "$GITHUB_ENV"
+
+          echo "Cola configurada: $QUEUE_ARN"
+          echo "Tiempo de visibilidad: $VISIBILITY_TIMEOUT segundos"
+
+      - name: Conectar SQS con Lambda
+        run: |
+          set -e
+
+          MAPPING_UUID=$(aws lambda list-event-source-mappings \
+            --function-name "$LAMBDA_FUNCTION_NAME" \
+            --event-source-arn "$QUEUE_ARN" \
+            --query 'EventSourceMappings[0].UUID' \
+            --output text)
+
+          if [ -z "$MAPPING_UUID" ] || [ "$MAPPING_UUID" = "None" ]; then
+            aws lambda create-event-source-mapping \
+              --function-name "$LAMBDA_FUNCTION_NAME" \
+              --event-source-arn "$QUEUE_ARN" \
+              --enabled \
+              --batch-size 10
+
+            echo "Conexión SQS-Lambda creada."
+          else
+            aws lambda update-event-source-mapping \
+              --uuid "$MAPPING_UUID" \
+              --enabled
+
+            echo "Conexión SQS-Lambda existente habilitada."
+          fi
+
+      - name: Verificar conexión SQS-Lambda
+        run: |
+          set -e
+
+          for attempt in $(seq 1 18); do
+            STATE=$(aws lambda list-event-source-mappings \
+              --function-name "$LAMBDA_FUNCTION_NAME" \
+              --event-source-arn "$QUEUE_ARN" \
+              --query 'EventSourceMappings[0].State' \
+              --output text)
+
+            echo "Estado de la conexión: $STATE"
+
+            if [ "$STATE" = "Enabled" ]; then
+              echo "La conexión SQS-Lambda está habilitada."
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          echo "La conexión no alcanzó el estado Enabled."
+          exit 1
+
+  deploy:
+    needs: [build-test, configure-messaging]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency: eventpass-ordenes-deploy
